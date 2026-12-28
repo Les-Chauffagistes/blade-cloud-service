@@ -8,3 +8,18 @@ generator client {
   interface            = "asyncio"
   recursive_type_depth = 5
 }
+
+/// Dernière publication d'un relais : instantané complet de ses mineurs, remplacé à chaque PUT.
+/// La clé (userId, relayId) isole les comptes : un même relayId peut exister chez deux comptes.
+model Relay {
+  userId                 String   @map("user_id")
+  relayId                String   @map("relay_id")
+  name                   String
+  publishIntervalSeconds Int      @map("publish_interval_seconds")
+  miners                 Json
+  /// Heure de réception côté serveur (jamais celle du relais)
+  receivedAt             DateTime @map("received_at")
+
+  @@id([userId, relayId])
+  @@map("relays")
+}

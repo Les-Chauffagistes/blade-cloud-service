@@ -11,11 +11,12 @@ from prisma import Prisma
 
 from app import apis
 from app.container import Container, set_container
+from app.errors import BodyLimitMiddleware, install_error_handlers
 from app.exceptions import NotFoundError
+from app.relays.store import PrismaRelayStore
 from settings import settings
 
-# À remplacer par le nom du service (identique au service-name de .github/workflows/build.yml)
-SERVICE_NAME = "service-template"
+SERVICE_NAME = "blade-cloud-service"
 
 # intercept_stdlib : le code (et uvicorn...) logge via la stdlib, redirigée vers le JSON de chauff-cmn
 configure(service=SERVICE_NAME, level=settings.log_level, intercept_stdlib=True)
@@ -26,7 +27,7 @@ setup_tracing(SERVICE_NAME)
 async def lifespan(_: FastAPI):
     db = Prisma()
     await db.connect()
-    set_container(Container(db=db))
+    set_container(Container(db=db, relay_store=PrismaRelayStore(db)))
     try:
         yield
     finally:
@@ -37,14 +38,16 @@ async def lifespan(_: FastAPI):
 
 # Le titre, la description et la version viennent de openapi.yaml (à garder synchronisés)
 app = FastAPI(
-    title="service-template",
-    description="Description du service",
+    title="blade-cloud-service",
+    description="Relais Blade, état des mineurs publié par les relais et lu à distance par l'app",
     version="1.0.0",
     lifespan=lifespan,
 )
 
 # /health (healthcheck Docker) n'est ni loggué ni tracé.
 app.add_middleware(RequestLoggingMiddleware, exclude_paths=["/health"])
+app.add_middleware(BodyLimitMiddleware)
+install_error_handlers(app)
 
 
 @app.exception_handler(NotFoundError)

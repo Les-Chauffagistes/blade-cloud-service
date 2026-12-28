@@ -8,6 +8,7 @@ import pytest
 # settings.py exige cette variable à l'import; les tests unitaires ne s'y connectent pas
 # (les tests d'intégration ont leur conteneur Postgres)
 os.environ.setdefault("DATABASE_URL", "postgresql://unused")
+os.environ.setdefault("JWT_SECRET", "test-secret")
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -23,7 +24,7 @@ def chauff_cmn_schema():
     return ROOT / "vendor" / "chauff-cmn.yaml"
 
 
-@pytest.fixture(scope="session", autouse=True)
-def prisma_client_generated():
-    """Génère le client Prisma (absent d'un venv fraîchement installé, y compris en CI)."""
+def pytest_configure():
+    """Génère le client Prisma avant la collecte : les modules de test importent app.main, qui en a besoin
+    (il est absent d'un venv fraîchement installé, y compris en CI)."""
     subprocess.run([str(Path(sys.executable).parent / "prisma"), "generate"], check=True, cwd=ROOT, env=os.environ)
