@@ -1,3 +1,5 @@
+import re
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -6,6 +8,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.exceptions import ValidationError
 
 MAX_BODY_BYTES = 256 * 1024
+# Les réponses brutes des mineurs arrivent groupées, et l'échappement JSON les allonge
+MAX_ROUTES_BODY_BYTES = 2 * 1024 * 1024
+_ROUTES_PATH = re.compile(r"/v1/relays/[^/]+/miners/[^/]+/routes")
 
 
 def install_error_handlers(app: FastAPI) -> None:
@@ -37,9 +42,10 @@ class BodyLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        limit = MAX_ROUTES_BODY_BYTES if _ROUTES_PATH.fullmatch(scope["path"]) else self.limit
         declared = dict(scope["headers"]).get(b"content-length")
-        if declared is not None and declared.isdigit() and int(declared) > self.limit:
-            await self._reject(scope, receive, send)
+        if declared is not None and declared.isdigit() and int(declared) > limit:
+            await self._reject(scope, receive, send, limit)
             return
 
         received = 0
@@ -50,7 +56,7 @@ class BodyLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.limit:
+                if received > limit:
                     exceeded = True
                     raise _BodyTooLarge()
             return message
@@ -64,9 +70,9 @@ class BodyLimitMiddleware:
         except _BodyTooLarge:
             pass
         if exceeded:
-            await self._reject(scope, receive, send)
+            await self._reject(scope, receive, send, limit)
 
     @staticmethod
-    async def _reject(scope: Scope, receive: Receive, send: Send) -> None:
-        response = JSONResponse(status_code=413, content={"error": "corps trop volumineux (256 Kio maximum)"})
+    async def _reject(scope: Scope, receive: Receive, send: Send, limit: int) -> None:
+        response = JSONResponse(status_code=413, content={"error": f"corps trop volumineux ({limit // 1024} Kio maximum)"})
         await response(scope, receive, send)

@@ -1,4 +1,5 @@
 import importlib
+import logging
 import pkgutil
 from contextlib import asynccontextmanager
 
@@ -21,6 +22,8 @@ SERVICE_NAME = "blade-cloud-service"
 # intercept_stdlib : le code (et uvicorn...) logge via la stdlib, redirigée vers le JSON de chauff-cmn
 configure(service=SERVICE_NAME, level=settings.log_level, intercept_stdlib=True)
 setup_tracing(SERVICE_NAME)
+# En DEBUG, le client Prisma journalise le contenu de ses requêtes, donc les données des relais
+logging.getLogger("prisma").setLevel(logging.INFO)
 
 
 @asynccontextmanager

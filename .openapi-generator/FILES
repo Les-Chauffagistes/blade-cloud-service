@@ -10,8 +10,12 @@ src/app/models/__init__.py
 src/app/models/error.py
 src/app/models/extra_models.py
 src/app/models/miner.py
+src/app/models/miner_route.py
+src/app/models/miner_routes.py
 src/app/models/miner_stats.py
 src/app/models/miners_state.py
+src/app/models/recorded_route.py
 src/app/models/relay_info.py
 src/app/models/relay_miner.py
 src/app/models/relay_state.py
+src/app/models/routes_upload.py

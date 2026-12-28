@@ -19,6 +19,8 @@ sont cloisonnées par compte (`sub`) : les deux jetons d'un même compte voient 
 | Route | Jeton | Rôle |
 |---|---|---|
 | `PUT /v1/relays/{relayId}/state` | app ou relais | Le relais publie l'instantané complet de ses mineurs (remplace le précédent) : 204 |
+| `PUT /v1/relays/{relayId}/miners/{mac}/routes` | app ou relais | Le relais enregistre les réponses brutes de l'API d'un mineur : 204, 404 si le relais est inconnu |
+| `GET /v1/miners/{mac}/routes` | app | L'app les relit, pour les rejouer : 200, 404 s'il n'y en a pas |
 | `GET /v1/miners` | app | Relais (en ligne ou non) et mineurs du compte : 200 |
 | `DELETE /v1/relays/{relayId}` | app | Oublie un relais : 204, 404 s'il est inconnu du compte |
 
@@ -29,6 +31,10 @@ sont cloisonnées par compte (`sub`) : les deux jetons d'un même compte voient 
   joignable, puis publication la plus récente.
 - `relayId` est renvoyé en minuscules (comparer sans tenir compte de la casse), `mac` en majuscules.
 - Limites : 10 relais par compte et 100 mineurs par relais (400), corps de 256 Kio (413).
+- Réponses brutes : `{"routes":[{"key","status","body"}]}`, jamais lues ni journalisées. Upsert par (relais, `mac`,
+  `key`), les clés non renvoyées sont conservées. Au plus 64 routes par requête, `key` de 2048 caractères, `body` de
+  256 Kio (400), requête de 2 Mio (413). La relecture ne retient qu'un relais, avec le même classement que
+  `GET /v1/miners`. Supprimer un relais supprime ses réponses.
 
 ## Essayer en local avec un relais
 

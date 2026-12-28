@@ -87,6 +87,77 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /v1/relays/{relayId}/miners/{mac}/routes:
+    put:
+      operationId: putMinerRoutes
+      tags: [relays]
+      summary: Enregistre les réponses brutes des routes d'un mineur, lues par le relais
+      description: |
+        Upsert par (relais, `mac`, `key`), daté à la réception : les clés absentes de la requête sont conservées.
+        Le service ne lit ni n'interprète les réponses. Le relais doit déjà exister (il a publié son état).
+        Les clés sont uniques dans la requête. Requête de 2 Mio au plus.
+      security:
+        - publishToken: []
+      parameters:
+        - $ref: "#/components/parameters/RelayId"
+        - $ref: "#/components/parameters/Mac"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoutesUpload"
+      responses:
+        "204":
+          description: Enregistré
+        "400":
+          description: Requête invalide, clé en double ou réponse de plus de 256 Kio
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Non authentifié
+        "403":
+          description: Jeton de relais sans le scope `relay:settings`
+        "404":
+          description: Relais inconnu pour ce compte
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: Requête de plus de 2 Mio
+  /v1/miners/{mac}/routes:
+    get:
+      operationId: getMinerRoutes
+      tags: [miners]
+      summary: Réponses brutes enregistrées pour un mineur, vues par un seul relais
+      description: |
+        Parmi les relais du compte qui ont des routes pour cette `mac`, un seul est retenu, avec le même classement
+        que `GET /v1/miners` : en ligne, puis mineur joignable, puis publication d'état la plus récente.
+        `online`, `reachable` et `ageSeconds` décrivent ce relais ; chaque route a son propre `ageSeconds`.
+      security:
+        - appToken: []
+      parameters:
+        - $ref: "#/components/parameters/Mac"
+      responses:
+        "200":
+          description: Routes du relais retenu, triées par clé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinerRoutes"
+        "401":
+          description: Non authentifié
+        "403":
+          description: Jeton qui n'est pas un jeton d'app (`type` access)
+        "404":
+          description: Aucune route pour ce mineur dans ce compte
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/miners:
     get:
       operationId: getMiners
@@ -135,6 +206,15 @@ components:
       schema:
         type: string
         format: uuid
+    Mac:
+      name: mac
+      in: path
+      required: true
+      description: Identifiant du mineur, sans tenir compte de la casse.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
   schemas:
     Error:
       type: object
@@ -241,5 +321,60 @@ components:
         relayId:
           type: string
           format: uuid
+        ageSeconds:
+          type: integer
+    RoutesUpload:
+      type: object
+      required: [routes]
+      properties:
+        routes:
+          type: array
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/MinerRoute"
+    MinerRoute:
+      type: object
+      required: [key, status, body]
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: Opaque, par exemple `GET /api/system/info`.
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+        body:
+          type: string
+          maxLength: 262144
+          description: Réponse brute, 256 Kio au plus en UTF-8.
+    MinerRoutes:
+      type: object
+      required: [relayId, online, reachable, ageSeconds, routes]
+      properties:
+        relayId:
+          type: string
+          format: uuid
+        online:
+          type: boolean
+        reachable:
+          type: boolean
+        ageSeconds:
+          type: integer
+        routes:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecordedRoute"
+    RecordedRoute:
+      type: object
+      required: [key, status, body, ageSeconds]
+      properties:
+        key:
+          type: string
+        status:
+          type: integer
+        body:
+          type: string
         ageSeconds:
           type: integer

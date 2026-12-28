@@ -68,6 +68,28 @@ def test_relays_on_real_database(database_url, monkeypatch):
         assert client.delete(f"/v1/relays/{relay(0)}", headers=auth("8")).status_code == 404
         assert client.delete(f"/v1/relays/{relay(0)}", headers=auth("7")).status_code == 204
 
+        # réponses brutes : octets conservés, upsert, cascade, écritures simultanées de la même clé
+        assert put(1).status_code == 204
+        url = f"/v1/relays/{relay(1)}/miners/aa:01/routes"
+        raw = 'é€ "brut" \n\x00'
+        long_key = "GET /" + "é" * 2000
+
+        def put_routes(*routes, sub="7"):
+            return client.put(url, headers=relay_auth(sub), json={"routes": [
+                {"key": k, "status": 200, "body": b} for k, b in routes]})
+
+        assert put_routes(("a", raw), (long_key, "1")).status_code == 204
+        assert put_routes((long_key, "2")).status_code == 204
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            assert set(pool.map(lambda _: put_routes(("c", "3")).status_code, range(8))) == {204}
+        replay = client.get("/v1/miners/AA:01/routes", headers=auth("7")).json()
+        assert {r["key"]: r["body"] for r in replay["routes"]} == {"a": raw, "c": "3", long_key: "2"}
+        assert put_routes(("a", "x"), sub="8").status_code == 404
+        assert client.get("/v1/miners/AA:01/routes", headers=auth("8")).status_code == 404
+        assert client.delete(f"/v1/relays/{relay(1)}", headers=auth("7")).status_code == 204
+        assert put(1).status_code == 204
+        assert client.get("/v1/miners/AA:01/routes", headers=auth("7")).status_code == 404
+
         with ThreadPoolExecutor(max_workers=15) as pool:
             codes = sorted(pool.map(lambda n: put(n, "9").status_code, range(15)))
         assert codes == [204] * 10 + [400] * 5

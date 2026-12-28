@@ -20,6 +20,28 @@ model Relay {
   /// Heure de réception côté serveur (jamais celle du relais)
   receivedAt             DateTime @map("received_at")
 
+  routes                 RelayRoute[]
+
   @@id([userId, relayId])
   @@map("relays")
+}
+
+/// Réponse brute d'une route de l'API d'un mineur, enregistrée par un relais et rejouée par l'app.
+/// Jamais interprétée par le service. Supprimée avec son relais.
+model RelayRoute {
+  userId     String   @map("user_id")
+  relayId    String   @map("relay_id")
+  mac        String
+  /// SHA-256 de `key` : la clé (2048 caractères) dépasserait la taille maximale d'une entrée d'index
+  keyHash    String   @map("key_hash")
+  key        String
+  status     Int
+  /// Octets et non texte : une réponse cgminer se termine par U+0000, que Postgres refuse en texte
+  body       Bytes
+  receivedAt DateTime @map("received_at")
+  relay      Relay    @relation(fields: [userId, relayId], references: [userId, relayId], onDelete: Cascade)
+
+  @@id([userId, relayId, mac, keyHash])
+  @@index([userId, mac])
+  @@map("relay_routes")
 }

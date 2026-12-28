@@ -28,6 +28,7 @@ from typing_extensions import Annotated
 from uuid import UUID
 from app.models.error import Error
 from app.models.relay_state import RelayState
+from app.models.routes_upload import RoutesUpload
 from app.models.extra_models import TokenModel  # noqa: F401
 from app.security_api import get_token_appToken, get_token_publishToken
 
@@ -86,3 +87,31 @@ async def delete_relay(
     if not BaseRelaysApi.subclasses:
         raise HTTPException(status_code=500, detail="Not implemented")
     return await BaseRelaysApi.subclasses[0]().delete_relay(relayId)
+
+
+@router.put(
+    "/v1/relays/{relayId}/miners/{mac}/routes",
+    responses={
+        204: {"description": "Enregistré"},
+        400: {"model": Error, "description": "Requête invalide, clé en double ou réponse de plus de 256 Kio"},
+        401: {"description": "Non authentifié"},
+        403: {"description": "Jeton de relais sans le scope &#x60;relay:settings&#x60;"},
+        404: {"model": Error, "description": "Relais inconnu pour ce compte"},
+        413: {"description": "Requête de plus de 2 Mio"},
+    },
+    tags=["relays"],
+    summary="Enregistre les réponses brutes des routes d&#39;un mineur, lues par le relais",
+    response_model_by_alias=True,
+)
+async def put_miner_routes(
+    relayId: Annotated[UUID, Field(description="UUID choisi par le relais.")] = Path(..., description="UUID choisi par le relais."),
+    mac: Annotated[str, Field(min_length=1, max_length=64, description="Identifiant du mineur, sans tenir compte de la casse.")] = Path(..., description="Identifiant du mineur, sans tenir compte de la casse.", min_length=1, max_length=64),
+    routes_upload: RoutesUpload = Body(..., description=""),
+    token_publishToken: TokenModel = Security(
+        get_token_publishToken
+    ),
+) -> None:
+    """Upsert par (relais, &#x60;mac&#x60;, &#x60;key&#x60;), daté à la réception : les clés absentes de la requête sont conservées. Le service ne lit ni n&#39;interprète les réponses. Le relais doit déjà exister (il a publié son état). Les clés sont uniques dans la requête. Requête de 2 Mio au plus. """
+    if not BaseRelaysApi.subclasses:
+        raise HTTPException(status_code=500, detail="Not implemented")
+    return await BaseRelaysApi.subclasses[0]().put_miner_routes(relayId, mac, routes_upload)
