@@ -34,6 +34,10 @@ class MemoryStore:
         self.routes = {k: v for k, v in self.routes.items() if k[:2] != (user_id, relay_id)}
         return self.relays.pop((user_id, relay_id), None) is not None
 
+    async def delete_account(self, user_id):
+        self.relays = {k: v for k, v in self.relays.items() if k[0] != user_id}
+        self.routes = {k: v for k, v in self.routes.items() if k[0] != user_id}
+
     async def save_routes(self, user_id, relay_id, mac, routes):
         if (user_id, relay_id) not in self.relays:
             return False

@@ -96,6 +96,66 @@ def test_relays_on_real_database(database_url, monkeypatch):
         assert len(client.get("/v1/miners", headers=auth("9")).json()["relays"]) == 10
 
 
+async def test_account_deletion_on_real_database(database_url, monkeypatch):
+    from datetime import datetime, timezone
+
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from prisma import Prisma
+
+    from app.relays.deletion import build_deletion_consumer
+    from app.relays.state import RelayRecord, RouteRecord
+    from app.relays.store import PrismaRelayStore
+    from settings import settings
+
+    acks = []
+
+    async def pending(_):
+        deletion = {"user_id": "404", "requested_at": "2026-01-01T00:00:00+00:00"}
+        return web.json_response({"deletions": [{**deletion, "user_id": "41"}, deletion]})
+
+    async def ack(request):
+        acks.append((request.match_info["user_id"], (await request.json())["status"]))
+        return web.json_response({})
+
+    auth = web.Application()
+    auth.router.add_get("/internal/deletions/pending", pending)
+    auth.router.add_post("/internal/deletions/{user_id}/ack", ack)
+
+    db = Prisma(datasource={"url": database_url})
+    await db.connect()
+    try:
+        store = PrismaRelayStore(db)
+        now = datetime.now(timezone.utc)
+        for user_id, relay_id in (("41", "a"), ("41", "b"), ("42", "a")):
+            await store.save(user_id, RelayRecord(relay_id, "Maison", 30, [], now))
+            assert await store.save_routes(user_id, relay_id, "AA:01", [RouteRecord("GET /", 200, "{}", now)])
+
+        async with TestServer(auth) as server:
+            monkeypatch.setattr(settings, "auth_service_url", str(server.make_url("/")))
+            monkeypatch.setattr(settings, "deletion_token", "t" * 32)
+            consumer = build_deletion_consumer(store)
+            assert await consumer.run_once() == 2
+            assert await consumer.run_once() == 2  # rejouée : sans effet
+            await consumer.stop()
+
+        assert await db.relay.count(where={"userId": "41"}) == 0
+        assert await db.relayroute.count(where={"userId": "41"}) == 0
+        assert await db.relay.count(where={"userId": "42"}) == 1
+        assert await db.relayroute.count(where={"userId": "42"}) == 1
+        assert acks == [("41", "done"), ("404", "done")] * 2  # sans données : confirmé aussi
+    finally:
+        await db.disconnect()
+
+
+def test_account_deletion_is_disabled_without_configuration(monkeypatch):
+    from app.relays.deletion import build_deletion_consumer
+    from settings import settings
+
+    monkeypatch.setattr(settings, "deletion_token", None)
+    assert build_deletion_consumer(None) is None
+
+
 def _token(secret: str, sub: str, **claims) -> str:
     import base64
     import hashlib

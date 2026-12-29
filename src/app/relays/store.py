@@ -22,6 +22,10 @@ class RelayStore(Protocol):
         """False si le compte n'a pas ce relais. Ses routes sont supprimées avec lui."""
         ...
 
+    async def delete_account(self, user_id: str) -> None:
+        """Efface tous les relais du compte et leurs routes. Sans effet s'il n'a rien."""
+        ...
+
     async def save_routes(self, user_id: str, relay_id: str, mac: str, routes: list[RouteRecord]) -> bool:
         """Crée ou remplace ces routes, sans toucher aux autres. False si le compte n'a pas ce relais."""
         ...
@@ -70,6 +74,10 @@ class PrismaRelayStore:
 
     async def delete(self, user_id: str, relay_id: str) -> bool:
         return await self._db.relay.delete_many(where={"userId": user_id, "relayId": relay_id}) > 0
+
+    async def delete_account(self, user_id: str) -> None:
+        # les routes suivent par la cascade de la clé étrangère
+        await self._db.relay.delete_many(where={"userId": user_id})
 
     async def save_routes(self, user_id: str, relay_id: str, mac: str, routes: list[RouteRecord]) -> bool:
         if not await self._db.relay.count(where={"userId": user_id, "relayId": relay_id}):

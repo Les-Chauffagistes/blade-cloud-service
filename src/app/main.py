@@ -14,6 +14,7 @@ from app import apis
 from app.container import Container, set_container
 from app.errors import BodyLimitMiddleware, install_error_handlers
 from app.exceptions import NotFoundError
+from app.relays.deletion import build_deletion_consumer
 from app.relays.store import PrismaRelayStore
 from settings import settings
 
@@ -30,10 +31,16 @@ logging.getLogger("prisma").setLevel(logging.INFO)
 async def lifespan(_: FastAPI):
     db = Prisma()
     await db.connect()
-    set_container(Container(db=db, relay_store=PrismaRelayStore(db)))
+    store = PrismaRelayStore(db)
+    set_container(Container(db=db, relay_store=store))
+    deletions = build_deletion_consumer(store)
+    if deletions:
+        deletions.start()
     try:
         yield
     finally:
+        if deletions:
+            await deletions.stop()
         set_container(None)
         await db.disconnect()
         shutdown_tracing()
