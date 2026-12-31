@@ -1,10 +1,12 @@
 openapi: 3.0.0
 info:
-  title: service-template
+  title: blade-cloud-service
   version: 1.0.0
-  description: Description du service
+  description: Relais Blade, état des mineurs publié par les relais et lu à distance par l'app
 tags:
   - name: health
+  - name: relays
+  - name: miners
 
 paths:
   /health:
@@ -24,3 +26,355 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/relays/{relayId}/state:
+    put:
+      operationId: putRelayState
+      tags: [relays]
+      summary: Publie l'état complet d'un relais (remplace le précédent)
+      description: |
+        L'heure de réception est celle du serveur. Les `mac` sont normalisées en majuscules et doivent être
+        uniques dans le corps. Au plus 10 relais par compte.
+      security:
+        - publishToken: []
+      parameters:
+        - $ref: "#/components/parameters/RelayId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RelayState"
+      responses:
+        "204":
+          description: Enregistré
+        "400":
+          description: Corps ou relayId invalide, mac en double, ou trop de relais
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Non authentifié
+        "403":
+          description: Jeton de relais sans le scope `relay:settings`
+        "413":
+          description: Corps de plus de 256 Kio
+  /v1/relays/{relayId}:
+    delete:
+      operationId: deleteRelay
+      tags: [relays]
+      summary: Supprime un relais et son état
+      security:
+        - appToken: []
+      parameters:
+        - $ref: "#/components/parameters/RelayId"
+      responses:
+        "204":
+          description: Supprimé
+        "400":
+          description: relayId invalide
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Non authentifié
+        "403":
+          description: Jeton qui n'est pas un jeton d'app (`type` access)
+        "404":
+          description: Relais inconnu pour ce compte
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/relays/{relayId}/miners/{mac}/routes:
+    put:
+      operationId: putMinerRoutes
+      tags: [relays]
+      summary: Enregistre les réponses brutes des routes d'un mineur, lues par le relais
+      description: |
+        Upsert par (relais, `mac`, `key`), daté à la réception : les clés absentes de la requête sont conservées.
+        Le service ne lit ni n'interprète les réponses. Le relais doit déjà exister (il a publié son état).
+        Les clés sont uniques dans la requête. Requête de 2 Mio au plus.
+      security:
+        - publishToken: []
+      parameters:
+        - $ref: "#/components/parameters/RelayId"
+        - $ref: "#/components/parameters/Mac"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoutesUpload"
+      responses:
+        "204":
+          description: Enregistré
+        "400":
+          description: Requête invalide, clé en double ou réponse de plus de 256 Kio
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Non authentifié
+        "403":
+          description: Jeton de relais sans le scope `relay:settings`
+        "404":
+          description: Relais inconnu pour ce compte
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: Requête de plus de 2 Mio
+  /v1/miners/{mac}/routes:
+    get:
+      operationId: getMinerRoutes
+      tags: [miners]
+      summary: Réponses brutes enregistrées pour un mineur, vues par un seul relais
+      description: |
+        Parmi les relais du compte qui ont des routes pour cette `mac`, un seul est retenu, avec le même classement
+        que `GET /v1/miners` : en ligne, puis mineur joignable, puis publication d'état la plus récente.
+        `online`, `reachable` et `ageSeconds` décrivent ce relais ; chaque route a son propre `ageSeconds`.
+      security:
+        - appToken: []
+      parameters:
+        - $ref: "#/components/parameters/Mac"
+      responses:
+        "200":
+          description: Routes du relais retenu, triées par clé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinerRoutes"
+        "401":
+          description: Non authentifié
+        "403":
+          description: Jeton qui n'est pas un jeton d'app (`type` access)
+        "404":
+          description: Aucune route pour ce mineur dans ce compte
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/miners:
+    get:
+      operationId: getMiners
+      tags: [miners]
+      summary: Relais et mineurs du compte
+      description: |
+        Un relais est en ligne si sa dernière publication date d'au plus 3 × `publishIntervalSeconds`.
+        Si plusieurs relais signalent la même `mac`, l'entrée retenue est, dans l'ordre : celle d'un relais en
+        ligne, puis celle où le mineur est joignable (`reachable`), puis la réception la plus récente.
+        Les mineurs d'un relais hors ligne sont renvoyés (`ageSeconds` indique leur ancienneté).
+      security:
+        - appToken: []
+      responses:
+        "200":
+          description: État agrégé
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinersState"
+        "401":
+          description: Non authentifié
+        "403":
+          description: Jeton qui n'est pas un jeton d'app (`type` access)
+
+components:
+  securitySchemes:
+    appToken:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: |
+        JWT d'accès de l'app (HS256, `type` "access"), brut (sans `Bearer `, toléré s'il est présent).
+    publishToken:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: |
+        JWT d'app (`type` "access", l'app qui fait office de relais) ou JWT de relais émis par l'auth-service
+        (`type` "relay", `scope` contenant `relay:settings`), HS256, brut (sans `Bearer `, toléré s'il est présent).
+  parameters:
+    RelayId:
+      name: relayId
+      in: path
+      required: true
+      description: UUID choisi par le relais.
+      schema:
+        type: string
+        format: uuid
+    Mac:
+      name: mac
+      in: path
+      required: true
+      description: Identifiant du mineur, sans tenir compte de la casse.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    RelayState:
+      type: object
+      required: [name, publishIntervalSeconds, miners]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        publishIntervalSeconds:
+          type: integer
+          minimum: 5
+          maximum: 300
+        miners:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/RelayMiner"
+    RelayMiner:
+      type: object
+      required: [mac, os, name, ip, reachable]
+      properties:
+        mac:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Identifiant stable du mineur (MAC, SN-..., HW-...). Normalisé en majuscules.
+        os:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Opaque, conservé tel quel.
+        name:
+          type: string
+          maxLength: 255
+        ip:
+          type: string
+          maxLength: 255
+        reachable:
+          type: boolean
+        stats:
+          $ref: "#/components/schemas/MinerStats"
+    MinerStats:
+      type: object
+      properties:
+        hashrateGhs:
+          type: number
+          minimum: 0
+        temperatureC:
+          type: number
+        powerW:
+          type: number
+          minimum: 0
+        powerIsEstimate:
+          type: boolean
+          default: false
+    MinersState:
+      type: object
+      required: [relays, miners]
+      properties:
+        relays:
+          type: array
+          items:
+            $ref: "#/components/schemas/RelayInfo"
+        miners:
+          type: array
+          items:
+            $ref: "#/components/schemas/Miner"
+    RelayInfo:
+      type: object
+      required: [relayId, name, online, ageSeconds]
+      properties:
+        relayId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        online:
+          type: boolean
+        ageSeconds:
+          type: integer
+    Miner:
+      type: object
+      required: [mac, os, name, ip, reachable, relayId, ageSeconds]
+      properties:
+        mac:
+          type: string
+        os:
+          type: string
+        name:
+          type: string
+        ip:
+          type: string
+        reachable:
+          type: boolean
+        stats:
+          $ref: "#/components/schemas/MinerStats"
+        relayId:
+          type: string
+          format: uuid
+        ageSeconds:
+          type: integer
+    RoutesUpload:
+      type: object
+      required: [routes]
+      properties:
+        routes:
+          type: array
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/MinerRoute"
+    MinerRoute:
+      type: object
+      required: [key, status, body]
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: Opaque, par exemple `GET /api/system/info`.
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+        body:
+          type: string
+          maxLength: 262144
+          description: Réponse brute, 256 Kio au plus en UTF-8.
+    MinerRoutes:
+      type: object
+      required: [relayId, online, reachable, ageSeconds, routes]
+      properties:
+        relayId:
+          type: string
+          format: uuid
+        online:
+          type: boolean
+        reachable:
+          type: boolean
+        ageSeconds:
+          type: integer
+        routes:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecordedRoute"
+    RecordedRoute:
+      type: object
+      required: [key, status, body, ageSeconds]
+      properties:
+        key:
+          type: string
+        status:
+          type: integer
+        body:
+          type: string
+        ageSeconds:
+          type: integer
